@@ -1,0 +1,29 @@
+[package]
+name = "sandtable"
+version = "0.1.0"
+edition = "2021"
+description = "A falling-sand cellular automaton for the terminal and the browser, with no dependencies."
+license = "MIT"
+default-run = "sandtable-cli"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Not called plain `sandtable`: on wasm the binary and the cdylib would both be
+# written to `sandtable.wasm` and overwrite each other.
+[[bin]]
+name = "sandtable-cli"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# The tests simulate a lot of frames. Overflow and debug checks stay on.
+[profile.dev]
+opt-level = 2
