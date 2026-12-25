@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sandtable</title>
+<style>
+  body { margin: 0; background: #0c0f12; color: #ece8e1; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  p { color: #a09a91; margin: 4px 0 16px; }
+  canvas { display: block; width: 100%; aspect-ratio: 3 / 2; cursor: crosshair; touch-action: none; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  button { padding: 8px 14px; font: inherit; color: inherit; background: #15171a; border: 1px solid #5a5e64; border-radius: 4px; cursor: pointer; }
+  button[aria-pressed="true"] { background: #ece8e1; color: #0c0f12; }
+  #stats { margin-top: 12px; font-variant-numeric: tabular-nums; }
+</style>
+<main>
+  <h1>sandtable</h1>
+  <p id="note">Pick a material and drag to paint. Painting while paused starts the simulation again.</p>
+  <canvas id="view" width="960" height="640" aria-label="Falling-sand simulation; drag to paint"></canvas>
+  <div class="bar" id="materials" role="group" aria-label="Material">
+    <button data-id="10" aria-pressed="true">Sand</button>
+    <button data-id="11" aria-pressed="false">Water</button>
+    <button data-id="12" aria-pressed="false">Oil</button>
+    <button data-id="13" aria-pressed="false">Fire</button>
+    <button data-id="14" aria-pressed="false">Lava</button>
+    <button data-id="15" aria-pressed="false">Plant</button>
+    <button data-id="16" aria-pressed="false">Stone</button>
+    <button data-id="18" aria-pressed="false">Wood</button>
+    <button data-id="17" aria-pressed="false">Erase</button>
+  </div>
+  <div class="bar">
+    <button id="play">Pause</button>
+    <button id="reset">Reset</button>
+    <button id="clear">Clear</button>
+  </div>
+  <p id="stats"></p>
+</main>
+<script type="module">
+  const canvas = document.getElementById("view");
+  const stats = document.getElementById("stats");
+  const play = document.getElementById("play");
+  const materials = document.querySelectorAll("#materials button");
+  try {
+    const response = await fetch("sandtable.wasm");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { instance } = await WebAssembly.instantiate(await response.arrayBuffer(), {});
+    const toy = instance.exports;
+    toy.init(Math.random() * 2 ** 32);
+    const width = (canvas.width = toy.width());
+    const height = (canvas.height = toy.height());
+    const context = canvas.getContext("2d");
+
+    let running;
+    const setRunning = (on) => {
+      running = on;
+      play.textContent = on ? "Pause" : "Play";
+    };
+    setRunning(!matchMedia("(prefers-reduced-motion: reduce)").matches);
+    play.addEventListener("click", () => setRunning(!running));
+
+    const point = (event, down) => {
+      const box = canvas.getBoundingClientRect();
+      toy.pointer(
+        ((event.clientX - box.left) / box.width) * width,
+        ((event.clientY - box.top) / box.height) * height,
+        down,
+      );
+    };
+    // Follow one pointer at a time, so a second finger does not draw a line.
+    let active = null;
+    canvas.addEventListener("pointerdown", (e) => {
+      if (active !== null || e.button !== 0) return;
+      active = e.pointerId;
+      canvas.setPointerCapture(active);
+      setRunning(true);
+      point(e, 1);
+    });
+    canvas.addEventListener("pointermove", (e) => e.pointerId === active && point(e, 1));
+    const release = (e) => {
+      if (e.pointerId !== active) return;
+      active = null;
+      point(e, 0);
+    };
+    canvas.addEventListener("pointerup", release);
+    canvas.addEventListener("pointercancel", release);
+
+    for (const button of materials) {
+      button.addEventListener("click", () => {
+        toy.action(Number(button.dataset.id));
+        for (const b of materials) b.setAttribute("aria-pressed", String(b === button));
+      });
+    }
+    document.getElementById("reset").addEventListener("click", () => toy.action(0));
+    document.getElementById("clear").addEventListener("click", () => toy.action(1));
+
+    // Tick at 60 Hz whatever the display's refresh rate.
+    let last = performance.now();
+    let owed = 0;
+    const frame = (now) => {
+      owed = running ? Math.min(owed + (now - last) * 0.06, 4) : 0;
+      last = now;
+      for (; owed >= 1; owed--) toy.tick();
+      const bytes = new Uint8ClampedArray(toy.memory.buffer, toy.frame_ptr(), width * height * 4);
+      context.putImageData(new ImageData(bytes, width, height), 0, 0);
+      stats.textContent = `${toy.stat(0)} filled cells, ${toy.stat(1)} of ${toy.stat(2)} chunks awake`;
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  } catch (error) {
+    document.getElementById("note").textContent =
+      `Could not load sandtable.wasm (${error.message}). Build it and serve this folder over HTTP; see the README.`;
+  }
+</script>
+</html>
